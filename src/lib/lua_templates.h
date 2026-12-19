@@ -90,10 +90,8 @@ struct LUAWRAPPER_LOCAL LuaType {
 
   static T &todata(lua_State *L, int i, C_State * = NULL) {
     void *p = udata_ptr(L, i);
-    if (!p) {
-      const char *msg = lua_pushfstring(L, "%s expected", type()->name());
-      luaL_argerror(L, i, msg);
-    }
+    if (!p)
+      LuaImpl::type_error(L, i, type());
     return *(T *)p;
   }
 

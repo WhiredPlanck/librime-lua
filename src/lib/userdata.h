@@ -138,12 +138,26 @@ inline void *testudata(lua_State *L, int i, const LuaTypeInfo *type) {
   return match ? p : nullptr;
 }
 
+inline const char *received_type(lua_State *L, int i) {
+  if (lua_type(L, i) == LUA_TUSERDATA && lua_getmetatable(L, i)) {
+    lua_rawgetp(L, -1, &kTypeFieldKey);
+    const LuaTypeInfo *other = (const LuaTypeInfo *)lua_touserdata(L, -1);
+    lua_pop(L, 2);
+    if (other)
+      return other->name();
+  }
+  return luaL_typename(L, i);
+}
+
+inline void type_error(lua_State *L, int i, const LuaTypeInfo *type) {
+  luaL_argerror(L, i, lua_pushfstring(L, "%s expected, got %s",
+                                      type->name(), received_type(L, i)));
+}
+
 inline void *checkudata(lua_State *L, int i, const LuaTypeInfo *type) {
   void *p = testudata(L, i, type);
-  if (!p) {
-    const char *msg = lua_pushfstring(L, "%s expected", type->name());
-    luaL_argerror(L, i, msg);
-  }
+  if (!p)
+    type_error(L, i, type);
   return p;
 }
 
