@@ -357,13 +357,7 @@ void lua_export_type(lua_State *L,
     lua_register(L, funcs[i].name, funcs[i].func);
   }
 
-  luaL_newmetatable(L, type->name());
-  lua_pushlightuserdata(L, (void *) type);
-  lua_rawsetp(L, -2, &LuaImpl::kTypeFieldKey);
-  if (gc) {
-    lua_pushcfunction(L, gc);
-    lua_setfield(L, -2, "__gc");
-  }
+  LuaImpl::push_metatable(L, type, gc);
   lua_createtable(L, 0, 0);
   luaL_setfuncs(L, methods, 0);
   lua_rawsetp(L, -2, &LuaImpl::kMethodsKey);
@@ -377,6 +371,5 @@ void lua_export_type(lua_State *L,
   lua_setfield(L, -2, "__index");
   lua_pushcfunction(L, LuaImpl::newindex);
   lua_setfield(L, -2, "__newindex");
-  LuaImpl::register_metatable(L, type);
   lua_pop(L, 1);
 }

@@ -147,18 +147,22 @@ inline void *checkudata(lua_State *L, int i, const LuaTypeInfo *type) {
   return p;
 }
 
-// Pushes the metatable registered for `type`, creating it if needed.
+// Pushes the metatable registered for `type`, creating it if needed. Types
+// that share a metatable (a value type and its reference type) reuse the
+// table the name is already registered under.
 inline void push_metatable(lua_State *L, const LuaTypeInfo *type,
                            lua_CFunction gc) {
   push_metatable(L, type);
-  if (!lua_isnil(L, -1))
-    return;
-  lua_pop(L, 1);
-  luaL_newmetatable(L, type->name());
-  lua_pushlightuserdata(L, (void *)type);
-  lua_rawsetp(L, -2, &kTypeFieldKey);
-  lua_pushcfunction(L, gc);
-  lua_setfield(L, -2, "__gc");
+  if (lua_isnil(L, -1)) {
+    lua_pop(L, 1);
+    luaL_newmetatable(L, type->name());
+    lua_pushlightuserdata(L, (void *)type);
+    lua_rawsetp(L, -2, &kTypeFieldKey);
+  }
+  if (gc) {
+    lua_pushcfunction(L, gc);
+    lua_setfield(L, -2, "__gc");
+  }
   register_metatable(L, type);
 }
 
