@@ -172,6 +172,8 @@ an<Translation> LuaFilter::Apply(
     return translation;
   auto f = lua_->newthread<an<LuaObj>, an<Translation>,
                            an<LuaObj>, CandidateList *>(func_, translation, env_, candidates);
+  if (!f)
+    return translation;
   return New<LuaTranslation>(lua_, f);
 }
 
@@ -197,6 +199,8 @@ an<Translation> LuaTranslator::Query(const string& input,
     return an<Translation>();
   auto f = lua_->newthread<an<LuaObj>, const string &, const Segment &,
                            an<LuaObj>>(func_, input, segment, env_);
+  if (!f)
+    return an<Translation>();
   an<Translation> t = New<LuaTranslation>(lua_, f);
   if (t->exhausted())
     return an<Translation>();

@@ -3,6 +3,7 @@
 
 #include "lua.h"
 #include "c_state.h"
+#include "stack.h"
 #include "userdata.h"
 
 #include <cstring>
@@ -410,18 +411,15 @@ struct LuaType<decltype(nullptr)> {
   }
 };
 
-// Helper function for pushing a series of data
-static void pushdataX(lua_State *L) {}
-
-template<typename T>
-static void pushdataX(lua_State *L, T &o) {
-  LuaType<T>::pushdata(L, o);
-}
-
-template<typename T, typename ... Targs>
-static void pushdataX(lua_State *L, T &o, Targs ... oargs) {
-  LuaType<T>::pushdata(L, o);
-  pushdataX<Targs ...>(L, oargs ...);
+// Pushes a series of values. Returns false without touching the stack when
+// the C stack frame cannot grow enough; callers that are not Lua C functions
+// must report that instead of raising.
+template <typename ... T>
+static bool pushdataX(lua_State *L, T &... o) {
+  if (!lua_checkstack(L, static_cast<int>(sizeof...(T))))
+    return false;
+  (LuaType<T>::pushdata(L, o), ...);
+  return true;
 }
 
 // Runs the raising conversion under a protected call, so a result that does
@@ -465,12 +463,16 @@ static LuaResult<O> todata_safe(lua_State *L, int i) {
 // --- Lua call/resume
 template <typename ... I>
 std::shared_ptr<LuaObj> Lua::newthread(I ... input) {
-  pushdataX<I ...>(L_, input ...);
+  StackRestore restore(L_);
+  if (!pushdataX<I ...>(L_, input ...))
+    return nullptr;
   return newthreadx(L_, sizeof...(input));
 }
 
 template <typename O>
 LuaResult<O> Lua::resume(std::shared_ptr<LuaObj> f) {
+  if (!lua_checkstack(L_, 1))
+    return LuaResult<O>::Err({LUA_ERRRUN, "lua stack overflow"});
   LuaObj::pushdata(L_, f);
   lua_State *C = lua_tothread(L_, -1);
   lua_pop(L_, 1);
@@ -495,7 +497,9 @@ LuaResult<O> Lua::resume(std::shared_ptr<LuaObj> f) {
 
 template <typename O, typename ... I>
 LuaResult<O> Lua::call(I ... input) {
-  pushdataX<I ...>(L_, input ...);
+  StackRestore restore(L_);
+  if (!pushdataX<I ...>(L_, input ...))
+    return LuaResult<O>::Err({LUA_ERRRUN, "lua stack overflow"});
 
   int status = lua_pcall(L_, sizeof...(input) - 1, 1, 0);
   if (status != LUA_OK) {
@@ -513,7 +517,9 @@ LuaResult<O> Lua::call(I ... input) {
 
 template <typename ... I>
 LuaResult<void> Lua::void_call(I ... input) {
-  pushdataX<I ...>(L_, input ...);
+  StackRestore restore(L_);
+  if (!pushdataX<I ...>(L_, input ...))
+    return LuaResult<void>::Err({LUA_ERRRUN, "lua stack overflow"});
 
   int status = lua_pcall(L_, sizeof...(input) - 1, 0, 0);
   if (status != LUA_OK) {
