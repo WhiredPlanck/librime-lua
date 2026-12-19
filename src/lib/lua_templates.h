@@ -8,6 +8,7 @@
 #include <cstring>
 #include <set>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 //--- LuaType
@@ -73,27 +74,34 @@ struct LUAWRAPPER_LOCAL LuaType {
     }
   }
 
-  static T &todata(lua_State *L, int i, C_State * = NULL) {
+  static void *udata_ptr(lua_State *L, int i) {
     typedef typename std::remove_const<T>::type U;
 
-    if (lua_getmetatable(L, i)) {
-      lua_rawgetp(L, -1, &LuaImpl::kTypeFieldKey);
-      auto ttype = (const LuaTypeInfo *) lua_touserdata(L, -1);
-      if (ttype) {
-        void *_p = lua_touserdata(L, i);
-        if (*ttype == *type() ||
-            *ttype == *LuaType<U>::type()) {
-          auto o = (T *) _p;
-          lua_pop(L, 2);
-          return *o;
-        }
-      }
-      lua_pop(L, 2);
-    }
+    if (!lua_getmetatable(L, i))
+      return nullptr;
+    lua_rawgetp(L, -1, &LuaImpl::kTypeFieldKey);
+    auto ttype = (const LuaTypeInfo *) lua_touserdata(L, -1);
+    const bool match =
+        ttype && (*ttype == *type() || *ttype == *LuaType<U>::type());
+    lua_pop(L, 2);
+    return match ? lua_touserdata(L, i) : nullptr;
+  }
 
-    const char *msg = lua_pushfstring(L, "%s expected", type()->name());
-    luaL_argerror(L, i, msg);
-    abort(); // unreachable
+  static T &todata(lua_State *L, int i, C_State * = NULL) {
+    void *p = udata_ptr(L, i);
+    if (!p) {
+      const char *msg = lua_pushfstring(L, "%s expected", type()->name());
+      luaL_argerror(L, i, msg);
+    }
+    return *(T *)p;
+  }
+
+  static bool try_todata(lua_State *L, int i, T *out) {
+    void *p = udata_ptr(L, i);
+    if (!p)
+      return false;
+    *out = *(T *)p;
+    return true;
   }
 };
 
@@ -201,6 +209,11 @@ struct LuaType<std::shared_ptr<LuaObj>> {
   static std::shared_ptr<LuaObj> &todata(lua_State *L, int i, C_State *C) {
     return C->alloc<std::shared_ptr<LuaObj>>(LuaObj::todata(L, i));
   }
+
+  static bool try_todata(lua_State *L, int i, std::shared_ptr<LuaObj> *out) {
+    *out = LuaObj::todata(L, i);
+    return true;
+  }
 };
 
 // C Function
@@ -221,6 +234,11 @@ struct LuaType<bool> {
   static bool todata(lua_State *L, int i, C_State * = NULL) {
     return lua_toboolean(L, i);
   }
+
+  static bool try_todata(lua_State *L, int i, bool *out) {
+    *out = lua_toboolean(L, i) != 0;
+    return true;
+  }
 };
 
 // Integers
@@ -232,6 +250,16 @@ struct LuaType<int> {
 
   static lua_Integer todata(lua_State *L, int i, C_State * = NULL) {
     return luaL_checkinteger(L, i);
+  }
+
+  template <typename O>
+  static bool try_todata(lua_State *L, int i, O *out) {
+    int isnum = 0;
+    lua_Integer n = xlua_tointegerx(L, i, &isnum);
+    if (!isnum)
+      return false;
+    *out = static_cast<O>(n);
+    return true;
   }
 };
 
@@ -272,6 +300,16 @@ struct LuaType<double> {
   static lua_Number todata(lua_State *L, int i, C_State * = NULL) {
     return luaL_checknumber(L, i);
   }
+
+  template <typename O>
+  static bool try_todata(lua_State *L, int i, O *out) {
+    int isnum = 0;
+    lua_Number n = xlua_tonumberx(L, i, &isnum);
+    if (!isnum)
+      return false;
+    *out = static_cast<O>(n);
+    return true;
+  }
 };
 
 template<>
@@ -289,6 +327,15 @@ struct LuaType<std::string> {
 
   static std::string &todata(lua_State *L, int i, C_State *C) {
     return C->alloc<std::string>(luaL_checkstring(L, i));
+  }
+
+  static bool try_todata(lua_State *L, int i, std::string *out) {
+    size_t len = 0;
+    const char *s = lua_tolstring(L, i, &len);
+    if (!s)
+      return false;
+    out->assign(s, len);
+    return true;
   }
 };
 
@@ -377,8 +424,10 @@ static void pushdataX(lua_State *L, T &o, Targs ... oargs) {
   pushdataX<Targs ...>(L, oargs ...);
 }
 
+// Runs the raising conversion under a protected call, so a result that does
+// not convert still reports the message the conversion itself produces.
 template <typename O>
-static LuaResult<O> todata_safe(lua_State *L, int i) {
+static LuaResult<O> todata_error(lua_State *L, int i) {
   struct X {
     static int runner(lua_State *L) {
       O *po = (O *) lua_touserdata(L, 2);
@@ -403,6 +452,14 @@ static LuaResult<O> todata_safe(lua_State *L, int i) {
     return LuaResult<O>::Err({status, e});
   }
   return LuaResult<O>::Ok(o);
+}
+
+template <typename O>
+static LuaResult<O> todata_safe(lua_State *L, int i) {
+  O o;
+  if (LuaType<O>::try_todata(L, i, &o))
+    return LuaResult<O>::Ok(std::move(o));
+  return todata_error<O>(L, i);
 }
 
 // --- Lua call/resume

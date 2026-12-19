@@ -33,6 +33,22 @@ static inline void lua_rawsetp(lua_State *L, int idx, const void *p) {
 #define xlua_absindex lua_absindex
 #endif
 
+#if LUA_VERSION_NUM < 502
+/* Lua 5.2+ conversion helpers with a success flag. */
+static inline lua_Integer xlua_tointegerx(lua_State *L, int idx, int *isnum) {
+  *isnum = lua_isnumber(L, idx);
+  return *isnum ? lua_tointeger(L, idx) : 0;
+}
+
+static inline lua_Number xlua_tonumberx(lua_State *L, int idx, int *isnum) {
+  *isnum = lua_isnumber(L, idx);
+  return *isnum ? lua_tonumber(L, idx) : 0;
+}
+#else
+#define xlua_tointegerx lua_tointegerx
+#define xlua_tonumberx lua_tonumberx
+#endif
+
 #if LUA_VERSION_NUM >= 504
 static inline int xlua_resume(lua_State *L, int nargs)
 {
